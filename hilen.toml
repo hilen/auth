@@ -1,0 +1,8 @@
+[package]
+name = "auth"
+version = "0.1.0"
+
+[dependencies]
+crypto = { path = "../../hilen/libraries/crypto" }
+web = { path = "../../hilen/libraries/web" }
+secrets = { path = "../secrets" }

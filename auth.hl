@@ -1,0 +1,237 @@
+import std.json
+import std.net
+import std.time
+
+Provider {
+    Google
+    Apple
+    Discord
+}
+
+Provider {
+    route = self {
+        Google "google"
+        Apple "apple"
+        Discord "discord"
+    }
+}
+
+User {
+    id: Text
+    email: Text
+    name: Text
+    picture: Text?
+}
+
+Session {
+    origin: Text
+    token: Text
+    user: User
+}
+
+Login {
+    client: web.HttpsClient
+    listener: TcpListener
+    verifier: Text
+    page: Text
+    expires: F64
+}
+
+PollRequest {
+    verifier: Text
+    code: Text
+    cookie: Bool = false
+}
+
+PollResponse {
+    status: Text
+    token: Text?
+    user: User?
+}
+
+server_origin(client: web.HttpsClient) -> Result<Text> {
+    client.validate?
+    scheme = "https"
+    if not client.secure {
+        if client.host != "127.0.0.1" and client.host != "::1" {
+            return Err("login needs https")
+        }
+        scheme = "http"
+    }
+    host = client.host.clone()
+    if host.contains(":") {
+        host = "[{host}]"
+    }
+    if client.secure and client.port == 443 or not client.secure and client.port == 80 {
+        return Ok("{scheme}://{host}")
+    }
+    Ok("{scheme}://{host}:{client.port}")
+}
+
+begin(client: web.HttpsClient, provider: Provider) -> Result<Login> {
+    server = server_origin(client.clone())?
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    verifier = crypto.hex(crypto.secure_bytes(32)?)
+    challenge = crypto.hex(crypto.sha256(verifier.bytes)?)
+    route = provider.route
+    page = "{server}/auth/{route}?challenge={challenge}&port={port}"
+    Ok(Login { client: client listener: listener verifier: verifier page: page expires: clock + 300.0 })
+}
+
+code_of(head: web.HttpHead, port: I64) -> Text? {
+    if head.method != "GET" or head.headers["host"] != "127.0.0.1:{port}" or not head.target.starts_with("/?code=") or head.target.size != 71 {
+        return None
+    }
+    code = head.target.part(7, 70)
+    for byte in code.bytes {
+        if not ('a' <= byte <= 'f' or 'A' <= byte <= 'F' or '0' <= byte <= '9') {
+            return None
+        }
+    }
+    Some(code.clone())
+}
+
+Login {
+    cancel { listener.stop() }
+
+    async callback -> Result<Text> {
+        port = listener.port?
+        server = server_origin(client.clone())?
+        while clock < expires and not listener.stopped {
+            remaining = expires - clock
+            if remaining <= 0.0 {
+                break
+            }
+            peer = listener.accept_for(remaining).await?
+            stream = web.plain_stream(peer, web.HttpLimits { headers: 8192 body: 0 timeout: 2.0 })
+            stream.deadline = expires
+            stream.read_head {
+                Err(_) {
+                    continue
+                }
+                Ok(head) {
+                    code_of(head, port) {
+                        None {
+                            stream.write_body(web.HttpHead { status: 400 }, [])?
+                        }
+                        Some(code) {
+                            redirect = web.HttpHead { status: 303 headers: [
+                                    "Location": "{server}/auth/done"
+                                    "Cache-Control": "no-store"
+                                    "Referrer-Policy": "no-referrer"
+                            ] }
+                            stream.write_body(redirect, [])?
+                            return Ok(code)
+                        }
+                    }
+                }
+            }
+        }
+        Err("login cancelled or expired")
+    }
+
+    async finish(store: secrets.Store) -> Result<Session> {
+        while clock < expires and not listener.stopped {
+            code = callback.await?
+            request = PollRequest { verifier: verifier.clone() code: code }
+            response = client.post("/auth/poll", request).await?
+            if listener.stopped or clock >= expires {
+                return Err("login cancelled or expired")
+            }
+            if response.status != 200 {
+                return Err("login refused: {response.status}")
+            }
+            reply: PollResponse = from_json(response.body)?
+            if reply.status == "pending" {
+                continue
+            }
+            if reply.status != "done" {
+                return Err("unexpected login status")
+            }
+            token = reply.token else {
+                return Err("missing session token")
+            }
+            user = reply.user else {
+                return Err("missing login user")
+            }
+            session = Session { origin: server_origin(client.clone())? token: token user: user }
+            session.check(client.clone())?
+            store.save(json(session.clone()))?
+            listener.stop()
+            return Ok(session)
+        }
+        Err("login cancelled or expired")
+    }
+}
+
+Session {
+    check(client: web.HttpsClient) -> Result {
+        if origin != server_origin(client)? or token.is_empty or user.id.is_empty {
+            return Err("invalid session or wrong server")
+        }
+        for byte in token.bytes {
+            if byte <= 32 or byte >= 127 {
+                return Err("invalid token")
+            }
+        }
+        Ok
+    }
+
+    authorize(client: web.HttpsClient) -> Result<web.HttpsClient> {
+        check(client.clone())?
+        authorized = client
+        authorized.headers["authorization"] = "Bearer {token}"
+        Ok(authorized)
+    }
+}
+
+restore(client: web.HttpsClient, store: secrets.Store) -> Result<Session?> {
+    data = store.load? else {
+        return Ok(None)
+    }
+    session: Session = from_json(data)?
+    session.check(client)?
+    Ok(Some(session))
+}
+
+async logout(client: web.HttpsClient, store: secrets.Store) -> Result {
+    session = restore(client.clone(), store.clone())? else {
+        return Ok
+    }
+    authorized = session.authorize(client)?
+    store.clear?
+    reply = authorized.send("POST", "/auth/logout", "").await?
+    if reply.status != 401 and (reply.status < 200 or reply.status >= 300) {
+        return Err("remote logout failed: {reply.status}")
+    }
+    Ok
+}
+
+async refresh(client: web.HttpsClient, store: secrets.Store) -> Result<Session?> {
+    session = restore(client.clone(), store.clone())? else {
+        return Ok(None)
+    }
+    authorized = session.authorize(client.clone())?
+    response = authorized.get("/auth/me").await?
+    current = restore(client, store.clone())? else {
+        return Ok(None)
+    }
+    if current.token != session.token {
+        return Ok(Some(current))
+    }
+    if response.status == 401 {
+        store.clear?
+        return Ok(None)
+    }
+    if response.status != 200 {
+        return Err("cannot refresh login: {response.status}")
+    }
+    user: User = from_json(response.body)?
+    if user.id != session.user.id {
+        return Err("wrong session user")
+    }
+    session.user = user
+    store.save(json(session.clone()))?
+    Ok(Some(session))
+}

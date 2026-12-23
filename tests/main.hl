@@ -1,0 +1,251 @@
+import std.thread
+import std.net
+import std.file
+import std.json
+import std.time
+
+test google_login {
+    login = auth.begin(web.https("example.org"), auth.Provider.Google)?
+    expect(login.page.starts_with("https://example.org/auth/google?challenge="))
+    login.cancel()
+}
+
+Poll {
+    code: Text
+    verifier: Text
+    cookie: Bool
+}
+
+async backend(listener: TcpListener, challenge: Text, code: Text) -> Result {
+    for step = 0..3 {
+        peer = listener.accept_for(4.0).await?
+        stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+        head = stream.read_head?
+        if head.method != "POST" {
+            return Err("wrong method")
+        }
+        if step == 2 {
+            if head.target != "/auth/logout" or head.headers["authorization"] != "Bearer sample" {
+                return Err("wrong logout")
+            }
+            stream.write_body(web.HttpHead { status: 401 }, [])?
+        } else {
+            if head.target != "/auth/poll" {
+                return Err("wrong endpoint")
+            }
+            poll: Poll = from_json(Text.from_bytes(stream.read_body?)?)?
+            if crypto.hex(crypto.sha256(poll.verifier.bytes)?) != challenge or poll.code != code or poll.cookie {
+                return Err("wrong poll")
+            }
+            body = `{"status":"pending"}`
+            if step == 1 {
+                body = `{"status":"done","token":"sample","user":{"id":"1","email":"a@example.org","name":"A","picture":null}}`
+            }
+            stream.write_body(web.HttpHead { status: 200 }, body.bytes)?
+        }
+    }
+    Ok
+}
+
+async login_flow -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    login = auth.begin(client.clone(), auth.Provider.Google)?
+    challenge = login.page.split("challenge=")[1].split("&")[0].clone()
+    if challenge.size != 64 or login.page.contains(login.verifier) {
+        return Err("wrong browser link")
+    }
+    browser = web.http("127.0.0.1")
+    browser.port = login.listener.port?
+    code = crypto.hex(crypto.secure_bytes(32)?)
+    server = spawn backend(listener, challenge, code.clone())
+    file = temp_path(false)?
+    remove_file(file.clone())?
+    store = secrets.encrypted_file("test", file.clone(), crypto.secure_bytes(32)?)?
+    finish = spawn login.finish(store.clone())
+    invalid = browser.get("/?code=bad").await?
+    if invalid.status != 400 {
+        return Err("invalid callback accepted")
+    }
+    for i = 0..2 {
+        response = browser.get("/?code={code}").await?
+        if response.status != 303 or response.headers["location"] != "http://127.0.0.1:{client.port}/auth/done" {
+            return Err("bad callback redirect")
+        }
+    }
+    session = finish.await?
+    if session.user.name != "A" {
+        return Err("login failed")
+    }
+    saved = auth.restore(client.clone(), store.clone())? else {
+        return Err("missing saved session")
+    }
+    if saved.token != "sample" or saved.user.id != "1" {
+        return Err("wrong saved session")
+    }
+    saved.authorize(web.https("example.org")) {
+        Ok(_) {
+            return Err("session accepted for another server")
+        }
+        Err(_) {}
+    }
+    auth.logout(client, store).await?
+    server.await?
+    if file_exists(file) {
+        return Err("logout left a session")
+    }
+    Ok
+}
+
+test login_callback_and_logout {
+    login_flow.join?
+}
+
+test refuse_insecure_login {
+    auth.begin(web.http("example.org"), auth.Provider.Apple) {
+        Ok(_) {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("https"))
+        }
+    }
+}
+
+test providers_and_cancellation {
+    for provider in [auth.Provider.Apple auth.Provider.Discord] {
+        login = auth.begin(web.https("example.org"), provider)?
+        expect(login.page.contains("/auth/{provider.route}?"))
+        login.cancel()
+        login.callback.join {
+            Ok(_) {
+                expect(false)
+            }
+            Err(_) {}
+        }
+    }
+}
+
+async verify_server(listener: TcpListener, store: secrets.Store, replacement: Text) -> Result {
+    for step = 0..4 {
+        peer = listener.accept_for(4.0).await?
+        stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+        head = stream.read_head?
+        if head.method != "GET" or head.target != "/auth/me" or head.headers["authorization"] != "Bearer sample" {
+            return Err("wrong user request")
+        }
+        if step == 0 {
+            stream.write_body(web.HttpHead { status: 503 }, [])?
+        } else if step == 1 {
+            body = `{"id":"1","email":"a@example.org","name":"Changed","picture":null}`
+            stream.write_body(web.HttpHead { status: 200 }, body.bytes)?
+        } else {
+            if step == 2 {
+                store.save(replacement.clone())?
+            }
+            stream.write_body(web.HttpHead { status: 401 }, [])?
+        }
+    }
+    Ok
+}
+
+async verify_refresh -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    store = secrets.encrypted_file("refresh", temp_path(false)?, crypto.secure_bytes(32)?)?
+    session = auth.Session {
+        origin: "http://127.0.0.1:{client.port}"
+        token: "sample"
+        user: auth.User { id: "1" name: "A" email: "a@example.org" picture: None }
+    }
+    saved = json(session.clone())
+    store.save(saved.clone())?
+    session.token = "new"
+    server = spawn verify_server(listener, store.clone(), json(session))
+    auth.refresh(client.clone(), store.clone()).await {
+        Ok(_) {
+            return Err("missed service failure")
+        }
+        Err(reason) {
+            if not reason.contains("503") {
+                return Err(reason)
+            }
+        }
+    }
+    active = auth.refresh(client.clone(), store.clone()).await? else {
+        return Err("lost session")
+    }
+    if active.user.name != "Changed" {
+        return Err("stale profile")
+    }
+    next = auth.refresh(client.clone(), store.clone()).await? else {
+        return Err("cleared the new session")
+    }
+    if next.token != "new" {
+        return Err("returned stale session")
+    }
+    store.save(saved)?
+    auth.refresh(client, store.clone()).await? {
+        Some(_) {
+            return Err("kept expired session")
+        }
+        None {}
+    }
+    if store.load?.value_or("") != "" {
+        return Err("left expired session on disk")
+    }
+    server.await?
+    Ok
+}
+
+test saved_login_refresh {
+    verify_refresh.join?
+}
+
+async late_reply(server: TcpListener, attempt: auth.Login) -> Result {
+    peer = server.accept_for(4.0).await?
+    stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+    stream.read_head?
+    stream.read_body?
+    attempt.cancel()
+    body = `{"status":"done","token":"late","user":{"id":"1","email":"a@example.org","name":"A","picture":null}}`
+    stream.write_body(web.HttpHead { status: 200 }, body.bytes)?
+    Ok
+}
+
+async cancel_pending -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    login = auth.begin(client, auth.Provider.Google)?
+    browser = web.http("127.0.0.1")
+    browser.port = login.listener.port?
+    file = temp_path(false)?
+    remove_file(file.clone())?
+    store = secrets.encrypted_file("cancel", file.clone(), crypto.secure_bytes(32)?)?
+    server = spawn late_reply(listener, login.clone())
+    result = spawn login.finish(store)
+    code = crypto.hex(crypto.secure_bytes(32)?)
+    browser.get("/?code={code}").await?
+    result.await {
+        Ok(_) {
+            return Err("accepted cancelled login")
+        }
+        Err(why) {
+            if not why.contains("cancelled") {
+                return Err(why)
+            }
+        }
+    }
+    server.await?
+    if file_exists(file) {
+        return Err("late reply created session")
+    }
+    Ok
+}
+
+test login_ignores_late_reply {
+    cancel_pending.join?
+}
