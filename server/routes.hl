@@ -1,0 +1,99 @@
+import std.json
+
+bearer_token(headers: [Text: Text]) -> Text {
+    value = headers.get("authorization").value_or("")
+    if value.size <= 7 or value.part(0, 6).lowercase != "bearer " {
+        return ""
+    }
+    value.part(7, value.size - 1).trim.clone()
+}
+
+port_from_text(value: Text) -> I64 {
+    if value.size > 5 {
+        return 0
+    }
+    port = 0
+    for digit in value.bytes {
+        if digit < '0' or digit > '9' {
+            return 0
+        }
+        port = port * 10 + I64(digit) - I64('0')
+    }
+    port
+}
+
+PollRequest { verifier: Text code: Text }
+PollStatus { status: Text }
+PollDone { status: Text token: Text user: auth_postgres.SessionUser }
+
+redirect(location: Text) = web.Response { status: 303 body: "" headers: ["location": location] }
+
+GoogleLogin {
+    async route(conn: db.Database, request: web.Request) -> Result<web.Response> {
+        answer = dispatch(conn, request).await?
+        answer.headers["cache-control"] = "no-store"
+        answer.headers["referrer-policy"] = "no-referrer"
+        Ok(answer)
+    }
+
+    async dispatch(conn: db.Database, request: web.Request) -> Result<web.Response> {
+        if request.method == "GET" {
+            if request.path == "/auth/google" {
+                port = port_from_text(request.query.get("port").value_or(""))
+                challenge = request.query.get("challenge").value_or("")
+                if port < 1 or port > 65535 or challenge.size != 64 or request.query.contains("page") {
+                    return Ok(web.problem(400, "invalid login link"))
+                }
+                return Ok(redirect(begin(conn, challenge, port).await?))
+            }
+            if request.path == "/auth/google/callback" {
+                state = request.query.get("state").value_or("")
+                code = request.query.get("code").value_or("")
+                location = complete(conn, state, code).await? else {
+                    return Ok(web.text(400, "Start sign in again."))
+                }
+                return Ok(redirect(location))
+            }
+            if request.path == "/auth/done" {
+                return Ok(web.html(200, "<!doctype html><title>Signed in</title><p>You can close this tab and go back to the app.</p>"))
+            }
+            if request.path == "/auth/me" {
+                user = auth_postgres.session_user(conn, bearer_token(request.headers)).await? else {
+                    return Ok(web.problem(401, "no session"))
+                }
+                return Ok(web.reply(200, user))
+            }
+        }
+        if request.method == "POST" {
+            if request.path == "/auth/poll" {
+                media = request.headers.get("content-type").value_or("").split(";")[0].trim.lowercase
+                if media != "application/json" {
+                    return Ok(web.problem(415, "expected JSON"))
+                }
+                poll = from_json<PollRequest>(request.body) {
+                    Ok(value) value
+                    Err(_) { return Ok(web.problem(400, "invalid poll request")) }
+                }
+                session = auth_postgres.redeem_google_login(conn, poll.verifier, poll.code).await? else {
+                    return Ok(web.reply(200, PollStatus { status: "pending" }))
+                }
+                return Ok(web.reply(200, PollDone { status: "done" token: session.token user: session.user }))
+            }
+            if request.path == "/auth/logout" or request.path == "/auth/delete" {
+                token = bearer_token(request.headers)
+                if token.is_empty {
+                    return Ok(web.problem(401, "no session"))
+                }
+                if request.path == "/auth/delete" {
+                    if not auth_postgres.delete_account(conn, token).await? {
+                        return Ok(web.problem(401, "no session"))
+                    }
+                } else {
+                    auth_postgres.end_session(conn, token).await?
+                }
+                return Ok(web.Response { status: 204 body: "" })
+            }
+        }
+        Ok(web.problem(404, "unknown login route"))
+    }
+}

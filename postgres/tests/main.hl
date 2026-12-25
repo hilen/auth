@@ -1,0 +1,47 @@
+import std.json
+
+prepare_sessions(conn: db.Database) -> Result {
+    conn.run(`CREATE TEMP TABLE users (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`, [])?
+    conn.run(`CREATE TEMP TABLE sessions (
+        token_hash BYTEA PRIMARY KEY,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at TIMESTAMPTZ NOT NULL
+        )`, [])
+}
+
+async check_sessions(conn: db.Database) -> Result {
+    prepare_sessions(conn)?
+    id = db.Uuid { text: "005255b9-7f6c-4c38-84d0-2956a751d7b4" }
+    conn.run("INSERT INTO users (id,name,email) VALUES ($1,'A','a@example.org')", [db.bind(id.clone())])?
+    hash = db.bind(crypto.sha256("old token".bytes)?)
+    conn.run(`INSERT INTO sessions (token_hash,user_id,created_at,last_used_at,expires_at)
+        VALUES ($1,$2,now()-interval '340 days',now()-interval '2 days',now()+interval '1 day')`, [hash.clone() db.bind(id.clone())])?
+    user = auth_postgres.session_user(conn, "old token").await?!
+    expect(user.id.text == id.text and user.email == "a@example.org")
+    expect(json(user).contains(`"picture":null`))
+    renewed = conn.query("SELECT expires_at = created_at + interval '365 days' AS capped FROM sessions WHERE token_hash = $1", [hash.clone()])?
+    expect(renewed[0].get("capped")?.encoded == "true")
+    token = auth_postgres.create_session(conn, id.clone()).await?
+    expect(token.size == 64)
+    auth_postgres.end_session(conn, token.clone()).await?
+    expect(auth_postgres.session_user(conn, token.clone()).await?.is_none)
+    expect(not auth_postgres.delete_account(conn, token).await?)
+    conn.run("UPDATE sessions SET expires_at = now() WHERE token_hash = $1", [hash])?
+    expect(auth_postgres.session_user(conn, "old token").await?.is_none)
+    expect(not auth_postgres.delete_account(conn, "old token").await?)
+    token = auth_postgres.create_session(conn, id).await?
+    expect(auth_postgres.delete_account(conn, token.clone()).await?)
+    expect(auth_postgres.session_user(conn, token).await?.is_none)
+    expect(conn.query("SELECT id FROM users", [])?.is_empty)
+    expect(conn.query("SELECT user_id FROM sessions", [])?.is_empty)
+    Ok
+}
+
+test existing_postgres_sessions {
+    check_sessions(postgres.open_database("dbname=postgres")?).join?
+}

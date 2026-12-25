@@ -1,0 +1,10 @@
+[package]
+name = "auth_postgres_tests"
+
+[dependencies]
+auth_postgres = { path = ".." }
+auth_server = { path = "../../server" }
+crypto = { path = "../../../../hilen/libraries/crypto" }
+db = { path = "../../../../hilen/libraries/db" }
+postgres = { path = "../../../../hilen/libraries/postgres" }
+web = { path = "../../../../hilen/libraries/web" }

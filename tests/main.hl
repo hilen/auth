@@ -204,6 +204,81 @@ test saved_login_refresh {
     verify_refresh.join?
 }
 
+async deletion_server(listener: TcpListener, store: secrets.Store, replacement: Text) -> Result {
+    for status in [503 204 401] {
+        peer = listener.accept_for(4.0).await?
+        stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+        head = stream.read_head?
+        expect(head.method == "POST" and head.target == "/auth/delete")
+        expect(head.headers["authorization"] == "Bearer sample")
+        if status == 204 {
+            store.save(replacement.clone())?
+        }
+        stream.write_body(web.HttpHead { status: status }, [])?
+    }
+    Ok
+}
+
+async verify_deletion -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    file = temp_path(false)?
+    remove_file(file.clone())?
+    store = secrets.encrypted_file("delete", file, crypto.secure_bytes(32)?)?
+    session = auth.Session {
+        origin: "http://127.0.0.1:{client.port}"
+        token: "sample"
+        user: auth.User { id: "1" name: "A" email: "a@example.org" picture: None }
+    }
+    saved = json(session.clone())
+    store.save(saved.clone())?
+    session.token = "new"
+    replacement = json(session)
+    server = spawn deletion_server(listener, store.clone(), replacement.clone())
+    auth.delete_account(client.clone(), store.clone()).await {
+        Ok { return Err("accepted failed deletion") }
+        Err(reason) { expect(reason.contains("503")) }
+    }
+    expect(store.load?.value_or("") == saved)
+    auth.delete_account(client.clone(), store.clone()).await?
+    expect(store.load?.value_or("") == replacement)
+    store.save(saved)?
+    auth.delete_account(client, store.clone()).await?
+    expect(store.load?.value_or("").is_empty)
+    server.await?
+    Ok
+}
+
+test deleting_account_preserves_failed_and_replaced_sessions {
+    verify_deletion.join?
+}
+
+test legacy_session_import {
+    file = temp_path(false)?
+    sealed = crypto.unhex("000102030405060708090a0bbee9f470331c4b9b0fa5601de8c5e80318846162a7646ed052a5d5fc00486fea4a6928c7ee20c4079995b4ddc2cb4f715967d7c8596498beac2d59cc5bde4488ed72c58e859f77815fc28436bf60ce09eefc5cf60a14a039afe8f5bf779ed619d9fb6bb95b9a8b457cc9861e317609c5e84229fc87e156b18e6f0131")?
+    write_bytes(file.clone(), sealed.clone())?
+    client = web.https("example.org")
+    session = auth.read_legacy_session(client.clone(), file.clone(), "fixture key".bytes, "fixture machine").join?!
+    expect(session.token == "sample" and session.user.id == "1")
+    expect(session.origin == "https://example.org")
+    auth.read_legacy_session(client, file.clone(), "fixture key".bytes, "other machine").join {
+        Ok(_) { expect(false) }
+        Err(_) {}
+    }
+    saved = read_bytes(file.clone())?
+    remove_file(file)?
+    expect(saved == sealed)
+}
+
+[os: macos]
+test legacy_device_id_is_a_macos_uuid {
+    id = auth.legacy_device_id?
+    parts = id.split("-")
+    expect(id.size == 36 and id == id.uppercase and parts.count == 5)
+    expect(crypto.unhex(parts.join(""))?.count == 16)
+}
+
 async late_reply(server: TcpListener, attempt: auth.Login) -> Result {
     peer = server.accept_for(4.0).await?
     stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })

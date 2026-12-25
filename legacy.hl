@@ -1,0 +1,69 @@
+import std.file
+import std.json
+
+import C <legacy_device.h> {
+    hl_legacy_device_id -> CText?
+}
+
+legacy_device_id -> Result<Text> = hl_legacy_device_id {
+    Some(id) Ok(id)
+    None Err("cannot read the legacy device ID")
+}
+
+LegacySession {
+    token: Text
+    user: User?
+}
+
+LegacySessions {
+    list: [LegacySession]
+    active: I64?
+}
+
+async read_legacy_session(client: web.HttpsClient, path: Text, build_key: [U8], machine_id: Text) -> Result<Session?> {
+    if not file_exists(path) {
+        return Ok(None)
+    }
+    data = read_bytes(path)?
+    if data.count < 28 or build_key.is_empty {
+        return Err("invalid legacy session file or key")
+    }
+    input = "hilen session store v1".bytes
+    input += build_key
+    input += machine_id.bytes
+    key = crypto.sha256(input)?
+    plain = secrets.decrypt_aes256_gcm(key, data.slice(0, 11).clone(), data.slice(12, data.count - 1).clone())?
+    text = Text.from_bytes(plain)?
+    previous = if text.starts_with("\{") {
+        sessions: LegacySessions = from_json(text)?
+        index = sessions.active else {
+            return Ok(None)
+        }
+        if index < 0 or index >= sessions.list.count {
+            return Err("invalid active legacy session")
+        }
+        sessions.list[index].clone()
+    } else {
+        LegacySession { token: text user: None }
+    }
+    origin = server_origin(client.clone())?
+    check_token(previous.token.clone())?
+    user = previous.user {
+        Some(cached) cached
+        None {
+            authorized = client.clone()
+            authorized.headers["authorization"] = "Bearer {previous.token}"
+            reply = authorized.get("/auth/me").await?
+            if reply.status == 401 {
+                return Ok(None)
+            }
+            if reply.status != 200 {
+                return Err("cannot read legacy user: {reply.status}")
+            }
+            from_json<User>(reply.body)?
+        }
+    }
+    session = Session { origin: origin token: previous.token user: user }
+    session.check(client)?
+    Ok(Some(session))
+}

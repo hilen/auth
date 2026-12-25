@@ -1,0 +1,85 @@
+import std.net
+import std.thread
+import std.json
+
+PollBody { verifier: Text code: Text }
+PollAnswer { status: Text token: Text? user: auth_postgres.SessionUser? }
+
+async google_fixture(listener: TcpListener) -> Result {
+    peer = listener.accept_for(4.0).await?
+    stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+    token = stream.read_head?
+    expect(token.method == "POST" and token.target == "/token")
+    expect(Text.from_bytes(stream.read_body?)?.contains("code=google-code"))
+    response = `{"access_token":"google-token"}`
+    stream.write_body(web.HttpHead { status: 200 headers: ["connection": "close"] }, response.bytes)?
+    peer = listener.accept_for(4.0).await?
+    stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+    profile = stream.read_head?
+    expect(profile.method == "GET" and profile.target == "/v1/userinfo")
+    expect(profile.headers["authorization"] == "Bearer google-token")
+    response = `{"sub":"subject","email":"a@example.org","email_verified":true,"name":"Updated","picture":null}`
+    stream.write_body(web.HttpHead { status: 200 headers: ["connection": "close"] }, response.bytes)
+}
+
+async check_google_flow(conn: db.Database) -> Result {
+    prepare_sessions(conn)?
+    conn.run(`CREATE TEMP TABLE identities (provider TEXT NOT NULL, subject TEXT NOT NULL,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (provider, subject))`, [])?
+    conn.run(`CREATE TEMP TABLE pending_logins (challenge TEXT PRIMARY KEY, state TEXT NOT NULL UNIQUE,
+        user_id UUID REFERENCES users(id) ON DELETE CASCADE, link_user UUID REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(), hand_back TEXT, finish_hash BYTEA)`, [])?
+    id = db.Uuid { text: "005255b9-7f6c-4c38-84d0-2956a751d7b4" }
+    conn.run("INSERT INTO users (id,name,email) VALUES ($1,'A','a@example.org')", [db.bind(id.clone())])?
+    conn.run("INSERT INTO identities VALUES ('google','subject',$1)", [db.bind(id.clone())])?
+    listener = tcp_listen("127.0.0.1", 0)?
+    provider = web.http("127.0.0.1")
+    provider.port = listener.port?
+    google = auth_server.google_login("https://example.org", "client", "test-key")?
+    google.tokens = provider.clone()
+    google.profiles = provider
+    verifier = "app-verifier"
+    challenge = crypto.hex(crypto.sha256(verifier.bytes)?)
+    request_listener = tcp_listen("127.0.0.1", 0)?
+    socket = tcp_connect_async("127.0.0.1", request_listener.port?).await?
+    start = google.route(conn, web.Request { method: "GET" path: "/auth/google" query: ["port": "12345" "challenge": challenge]
+        socket: socket.clone() body: "" }).await?
+    expect(start.status == 303 and start.headers["cache-control"] == "no-store")
+    page = start.headers["location"].clone()
+    state = page.split("state=")[1].split("&")[0].clone()
+    expect(page.starts_with("https://accounts.google.com/"))
+    expect(page.contains("redirect_uri=https%3A%2F%2Fexample.org%2Fauth%2Fgoogle%2Fcallback"))
+    expect(google.complete(conn, "wrong-state", "google-code").await?.is_none)
+    effect = spawn google_fixture(listener)
+    callback = google.route(conn, web.Request { method: "GET" path: "/auth/google/callback"
+        query: ["state": state.clone() "code": "google-code"] socket: socket.clone() body: "" }).await?
+    effect.await?
+    expect(callback.status == 303)
+    returned = callback.headers["location"].clone()
+    expect(returned.starts_with("http://127.0.0.1:12345/?code="))
+    expect(google.complete(conn, state, "google-code").await?.is_none)
+    code = returned.split("?code=")[1].clone()
+    expect(auth_postgres.redeem_google_login(conn, verifier.clone(), "wrong-code").await?.is_none)
+    expect(auth_postgres.redeem_google_login(conn, "wrong-verifier", code.clone()).await?.is_none)
+    signed_in = google.route(conn, web.Request { method: "POST" path: "/auth/poll" query: [:]
+        socket: socket.clone() headers: ["content-type": "application/json"] body: json(PollBody { verifier: verifier.clone() code: code.clone() }) }).await?
+    response: PollAnswer = from_json(signed_in.body)?
+    expect(signed_in.status == 200 and response.status == "done")
+    user = response.user!
+    token = response.token!
+    expect(user.id.text == id.text and user.name == "Updated")
+    expect(auth_postgres.redeem_google_login(conn, verifier, code).await?.is_none)
+    headers = ["authorization": "Bearer {token}"]
+    profile = google.route(conn, web.Request { method: "GET" path: "/auth/me" query: [:]
+        socket: socket.clone() headers: headers.clone() body: "" }).await?
+    expect(profile.status == 200 and profile.body.contains(id.text.clone()))
+    deleted = google.route(conn, web.Request { method: "POST" path: "/auth/delete" query: [:]
+        socket: socket headers: headers body: "" }).await?
+    expect(deleted.status == 204)
+    expect(auth_postgres.session_user(conn, token).await?.is_none)
+    Ok
+}
+
+test google_login_keeps_the_existing_postgres_account {
+    check_google_flow(postgres.open_database("dbname=postgres")?).join?
+}

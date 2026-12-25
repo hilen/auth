@@ -1,0 +1,6 @@
+[package]
+name = "auth_postgres"
+
+[dependencies]
+crypto = { path = "../../../hilen/libraries/crypto" }
+db = { path = "../../../hilen/libraries/db" }

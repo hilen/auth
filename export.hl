@@ -4,5 +4,8 @@ Session
 Login
 begin
 restore
+legacy_device_id
+read_legacy_session
 logout
+delete_account
 refresh

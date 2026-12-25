@@ -1,0 +1,7 @@
+[package]
+name = "auth_server"
+
+[dependencies]
+auth_postgres = { path = "../postgres" }
+db = { path = "../../../hilen/libraries/db" }
+web = { path = "../../../hilen/libraries/web" }

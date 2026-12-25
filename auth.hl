@@ -165,17 +165,24 @@ Login {
     }
 }
 
+check_token(token: Text) -> Result {
+    if token.is_empty {
+        return Err("invalid token")
+    }
+    for byte in token.bytes {
+        if byte <= 32 or byte >= 127 {
+            return Err("invalid token")
+        }
+    }
+    Ok
+}
+
 Session {
     check(client: web.HttpsClient) -> Result {
-        if origin != server_origin(client)? or token.is_empty or user.id.is_empty {
+        if origin != server_origin(client)? or user.id.is_empty {
             return Err("invalid session or wrong server")
         }
-        for byte in token.bytes {
-            if byte <= 32 or byte >= 127 {
-                return Err("invalid token")
-            }
-        }
-        Ok
+        check_token(token.clone())
     }
 
     authorize(client: web.HttpsClient) -> Result<web.HttpsClient> {
@@ -204,6 +211,24 @@ async logout(client: web.HttpsClient, store: secrets.Store) -> Result {
     reply = authorized.send("POST", "/auth/logout", "").await?
     if reply.status != 401 and (reply.status < 200 or reply.status >= 300) {
         return Err("remote logout failed: {reply.status}")
+    }
+    Ok
+}
+
+async delete_account(client: web.HttpsClient, store: secrets.Store) -> Result {
+    session = restore(client.clone(), store.clone())? else {
+        return Err("nobody is logged in")
+    }
+    authorized = session.authorize(client.clone())?
+    reply = authorized.send("POST", "/auth/delete", "").await?
+    if reply.status != 401 and (reply.status < 200 or reply.status >= 300) {
+        return Err("account deletion failed: {reply.status}")
+    }
+    current = restore(client, store.clone())? else {
+        return Ok
+    }
+    if current.token == session.token {
+        store.clear?
     }
     Ok
 }
