@@ -6,6 +6,10 @@ sign out, or request account deletion. On macOS, `legacy_device_id` and
 `read_legacy_session` can read an existing Rust desktop session file with its
 original build key. Reading that file leaves its contents intact.
 
+For a preview, `auth.dev_login` calls `/auth/dev` on a plain HTTP loopback
+server and saves the returned session in the store passed by the app.
+Use a fixture backend and a separate store for test accounts.
+
 Use `auth_server` from `server/` for the desktop Google sign-in routes.
 It exchanges codes and verifies Google profiles. Use `auth_postgres` from
 `postgres/` for identities, pending sign-ins and sessions in an existing

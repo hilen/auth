@@ -102,6 +102,40 @@ test login_callback_and_logout {
     login_flow.join?
 }
 
+async dev_backend(listener: TcpListener) -> Result {
+    peer = listener.accept_for(4.0).await?
+    stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
+    head = stream.read_head?
+    email: [Text: Text] = from_json(Text.from_bytes(stream.read_body?)?)?
+    expect(head.method == "POST" and head.target == "/auth/dev")
+    expect(email["email"] == "shopper@example.test")
+    body = `{"status":"done","token":"sample","user":{"id":"1","email":"shopper@example.test","name":"Shopper","picture":null}}`
+    stream.write_body(web.HttpHead { status: 200 }, body.bytes)
+}
+
+test dev_login_uses_only_the_loopback_fixture {
+    store = secrets.encrypted_file("preview", temp_path(false)?, crypto.secure_bytes(32)?)?
+    for remote in [web.https("127.0.0.1") web.http("example.org")] {
+        auth.dev_login(remote, store.clone(), "shopper@example.test").join {
+            Ok(_) { expect(false) }
+            Err(reason) { expect(reason.contains("local test server")) }
+        }
+    }
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    server = spawn dev_backend(listener)
+    session = auth.dev_login(client.clone(), store.clone(), "shopper@example.test").join?
+    saved = auth.restore(client, store.clone())?
+    saved {
+        Some(saved) { expect(saved.user.email == "shopper@example.test") }
+        None { expect(false) }
+    }
+    expect(session.token == "sample")
+    server.join?
+    store.clear?
+}
+
 test refuse_insecure_login {
     auth.begin(web.http("example.org"), auth.Provider.Apple) {
         Ok(_) {

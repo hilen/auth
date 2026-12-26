@@ -49,6 +49,36 @@ PollResponse {
     user: User?
 }
 
+DevLoginRequest { email: Text }
+
+async dev_login(client: web.HttpsClient, store: secrets.Store, email: Text) -> Result<Session> {
+    if client.secure or (client.host != "127.0.0.1" and client.host != "::1") {
+        return Err("test sign-in needs a local test server")
+    }
+    response = client.post("/auth/dev", DevLoginRequest { email: email }).await?
+    if response.status != 200 {
+        return Err("test sign-in refused: {response.status}")
+    }
+    reply: PollResponse = from_json(response.body)?
+    save_login(client, store, reply)
+}
+
+save_login(client: web.HttpsClient, store: secrets.Store, reply: PollResponse) -> Result<Session> {
+    if reply.status != "done" {
+        return Err("unexpected login status")
+    }
+    token = reply.token else {
+        return Err("missing session token")
+    }
+    user = reply.user else {
+        return Err("missing login user")
+    }
+    session = Session { origin: server_origin(client.clone())? token: token user: user }
+    session.check(client)?
+    store.save(json(session.clone()))?
+    Ok(session)
+}
+
 server_origin(client: web.HttpsClient) -> Result<Text> {
     client.validate?
     scheme = "https"
@@ -146,18 +176,7 @@ Login {
             if reply.status == "pending" {
                 continue
             }
-            if reply.status != "done" {
-                return Err("unexpected login status")
-            }
-            token = reply.token else {
-                return Err("missing session token")
-            }
-            user = reply.user else {
-                return Err("missing login user")
-            }
-            session = Session { origin: server_origin(client.clone())? token: token user: user }
-            session.check(client.clone())?
-            store.save(json(session.clone()))?
+            session = save_login(client.clone(), store.clone(), reply)?
             listener.stop()
             return Ok(session)
         }

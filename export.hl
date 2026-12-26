@@ -3,6 +3,7 @@ User
 Session
 Login
 begin
+dev_login
 restore
 legacy_device_id
 read_legacy_session
