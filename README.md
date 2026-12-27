@@ -15,6 +15,7 @@ It exchanges codes and verifies Google profiles. Use `auth_postgres` from
 `postgres/` for identities, pending sign-ins and sessions in an existing
 `hilen-server` PostgreSQL database. The application owns the listener and
 decides which users may act on its data.
+Server routes use the HTTP methods in `web.Method`.
 
 Run the client tests in `tests/`. The integration tests in `postgres/tests/`
 use a disposable PostgreSQL database and a local stand-in for Google.

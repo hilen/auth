@@ -46,7 +46,7 @@ GoogleLogin {
             "redirect_uri": callback_url "grant_type": "authorization_code" "code": code])
         client = tokens.clone()
         client.headers["content-type"] = "application/x-www-form-urlencoded"
-        response = client.send("POST", "/token", form.part(1, form.size - 1).clone()).await?
+        response = client.send(web.Method.Post, "/token", form.part(1, form.size - 1).clone()).await?
         if response.status != 200 {
             return Err("Google refused login")
         }

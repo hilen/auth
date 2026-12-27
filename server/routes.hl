@@ -37,7 +37,7 @@ GoogleLogin {
     }
 
     async dispatch(conn: db.Database, request: web.Request) -> Result<web.Response> {
-        if request.method == "GET" {
+        if request.method == web.Method.Get {
             if request.path == "/auth/google" {
                 port = port_from_text(request.query.get("port").value_or(""))
                 challenge = request.query.get("challenge").value_or("")
@@ -64,7 +64,7 @@ GoogleLogin {
                 return Ok(web.reply(200, user))
             }
         }
-        if request.method == "POST" {
+        if request.method == web.Method.Post {
             if request.path == "/auth/poll" {
                 media = request.headers.get("content-type").value_or("").split(";")[0].trim.lowercase
                 if media != "application/json" {

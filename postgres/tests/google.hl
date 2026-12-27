@@ -9,14 +9,14 @@ async google_fixture(listener: TcpListener) -> Result {
     peer = listener.accept_for(4.0).await?
     stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
     token = stream.read_head?
-    expect(token.method == "POST" and token.target == "/token")
+    expect(token.method == Some(web.Method.Post) and token.target == "/token")
     expect(Text.from_bytes(stream.read_body?)?.contains("code=google-code"))
     response = `{"access_token":"google-token"}`
     stream.write_body(web.HttpHead { status: 200 headers: ["connection": "close"] }, response.bytes)?
     peer = listener.accept_for(4.0).await?
     stream = web.plain_stream(peer, web.HttpLimits { timeout: 2.0 })
     profile = stream.read_head?
-    expect(profile.method == "GET" and profile.target == "/v1/userinfo")
+    expect(profile.method == Some(web.Method.Get) and profile.target == "/v1/userinfo")
     expect(profile.headers["authorization"] == "Bearer google-token")
     response = `{"sub":"subject","email":"a@example.org","email_verified":true,"name":"Updated","picture":null}`
     stream.write_body(web.HttpHead { status: 200 headers: ["connection": "close"] }, response.bytes)
@@ -42,7 +42,7 @@ async check_google_flow(conn: db.Database) -> Result {
     challenge = crypto.hex(crypto.sha256(verifier.bytes)?)
     request_listener = tcp_listen("127.0.0.1", 0)?
     socket = tcp_connect_async("127.0.0.1", request_listener.port?).await?
-    start = google.route(conn, web.Request { method: "GET" path: "/auth/google" query: ["port": "12345" "challenge": challenge]
+    start = google.route(conn, web.Request { method: web.Method.Get path: "/auth/google" query: ["port": "12345" "challenge": challenge]
         socket: socket.clone() body: "" }).await?
     expect(start.status == 303 and start.headers["cache-control"] == "no-store")
     page = start.headers["location"].clone()
@@ -51,7 +51,7 @@ async check_google_flow(conn: db.Database) -> Result {
     expect(page.contains("redirect_uri=https%3A%2F%2Fexample.org%2Fauth%2Fgoogle%2Fcallback"))
     expect(google.complete(conn, "wrong-state", "google-code").await?.is_none)
     effect = spawn google_fixture(listener)
-    callback = google.route(conn, web.Request { method: "GET" path: "/auth/google/callback"
+    callback = google.route(conn, web.Request { method: web.Method.Get path: "/auth/google/callback"
         query: ["state": state.clone() "code": "google-code"] socket: socket.clone() body: "" }).await?
     effect.await?
     expect(callback.status == 303)
@@ -61,7 +61,7 @@ async check_google_flow(conn: db.Database) -> Result {
     code = returned.split("?code=")[1].clone()
     expect(auth_postgres.redeem_google_login(conn, verifier.clone(), "wrong-code").await?.is_none)
     expect(auth_postgres.redeem_google_login(conn, "wrong-verifier", code.clone()).await?.is_none)
-    signed_in = google.route(conn, web.Request { method: "POST" path: "/auth/poll" query: [:]
+    signed_in = google.route(conn, web.Request { method: web.Method.Post path: "/auth/poll" query: [:]
         socket: socket.clone() headers: ["content-type": "application/json"] body: json(PollBody { verifier: verifier.clone() code: code.clone() }) }).await?
     response: PollAnswer = from_json(signed_in.body)?
     expect(signed_in.status == 200 and response.status == "done")
@@ -70,10 +70,10 @@ async check_google_flow(conn: db.Database) -> Result {
     expect(user.id.text == id.text and user.name == "Updated")
     expect(auth_postgres.redeem_google_login(conn, verifier, code).await?.is_none)
     headers = ["authorization": "Bearer {token}"]
-    profile = google.route(conn, web.Request { method: "GET" path: "/auth/me" query: [:]
+    profile = google.route(conn, web.Request { method: web.Method.Get path: "/auth/me" query: [:]
         socket: socket.clone() headers: headers.clone() body: "" }).await?
     expect(profile.status == 200 and profile.body.contains(id.text.clone()))
-    deleted = google.route(conn, web.Request { method: "POST" path: "/auth/delete" query: [:]
+    deleted = google.route(conn, web.Request { method: web.Method.Post path: "/auth/delete" query: [:]
         socket: socket headers: headers body: "" }).await?
     expect(deleted.status == 204)
     expect(auth_postgres.session_user(conn, token).await?.is_none)

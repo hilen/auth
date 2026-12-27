@@ -110,7 +110,7 @@ begin(client: web.HttpsClient, provider: Provider) -> Result<Login> {
 }
 
 code_of(head: web.HttpHead, port: I64) -> Text? {
-    if head.method != "GET" or head.headers["host"] != "127.0.0.1:{port}" or not head.target.starts_with("/?code=") or head.target.size != 71 {
+    if head.method != Some(web.Method.Get) or head.headers["host"] != "127.0.0.1:{port}" or not head.target.starts_with("/?code=") or head.target.size != 71 {
         return None
     }
     code = head.target.part(7, 70)
@@ -227,7 +227,7 @@ async logout(client: web.HttpsClient, store: secrets.Store) -> Result {
     }
     authorized = session.authorize(client)?
     store.clear?
-    reply = authorized.send("POST", "/auth/logout", "").await?
+    reply = authorized.send(web.Method.Post, "/auth/logout", "").await?
     if reply.status != 401 and (reply.status < 200 or reply.status >= 300) {
         return Err("remote logout failed: {reply.status}")
     }
@@ -239,7 +239,7 @@ async delete_account(client: web.HttpsClient, store: secrets.Store) -> Result {
         return Err("nobody is logged in")
     }
     authorized = session.authorize(client.clone())?
-    reply = authorized.send("POST", "/auth/delete", "").await?
+    reply = authorized.send(web.Method.Post, "/auth/delete", "").await?
     if reply.status != 401 and (reply.status < 200 or reply.status >= 300) {
         return Err("account deletion failed: {reply.status}")
     }
