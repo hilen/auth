@@ -1,6 +1,7 @@
 Provider
 User
 Session
+LoginSession
 Login
 begin
 dev_login

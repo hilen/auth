@@ -23,11 +23,13 @@ User {
     picture: Text?
 }
 
-Session {
+LoginSession {
     origin: Text
     token: Text
     user: User
 }
+
+Session = LoginSession
 
 Login {
     client: web.HttpsClient
@@ -196,7 +198,7 @@ check_token(token: Text) -> Result {
     Ok
 }
 
-Session {
+LoginSession {
     check(client: web.HttpsClient) -> Result {
         if origin != server_origin(client)? or user.id.is_empty {
             return Err("invalid session or wrong server")
