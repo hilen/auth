@@ -11,3 +11,4 @@ read_legacy_session
 logout
 delete_account
 refresh
+bearer_token

@@ -18,17 +18,17 @@ async session_user(conn: db.Database, token: Text) -> Result<SessionUser?> {
     }
     hash = db.bind(crypto.sha256(token.bytes)?)
     rows = conn.mapped_async<SessionLookup>(`SELECT u.id, u.name, u.email, u.picture,
-        s.last_used_at < now() - interval '1 day' AS stale
-        FROM sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = $1 AND s.expires_at > now() AND s.created_at > now() - interval '365 days'`, [hash.clone()]).await?
+    s.last_used_at < now() - interval '1 day' AS stale
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = $1 AND s.expires_at > now() AND s.created_at > now() - interval '365 days'`, [hash.clone()]).await?
     if rows.is_empty {
         return Ok(None)
     }
     if rows[0].stale {
         conn.run_async(`UPDATE sessions SET last_used_at = now(),
-            expires_at = LEAST(now() + interval '90 days', created_at + interval '365 days')
-            WHERE token_hash = $1 AND last_used_at < now() - interval '1 day'
-            AND expires_at > now() AND created_at > now() - interval '365 days'`, [hash]).await?
+        expires_at = LEAST(now() + interval '90 days', created_at + interval '365 days')
+        WHERE token_hash = $1 AND last_used_at < now() - interval '1 day'
+        AND expires_at > now() AND created_at > now() - interval '365 days'`, [hash]).await?
     }
     Ok(Some(rows[0].user.clone()))
 }
@@ -36,7 +36,7 @@ async session_user(conn: db.Database, token: Text) -> Result<SessionUser?> {
 async create_session(conn: db.Database, user: db.Uuid) -> Result<Text> {
     token = crypto.hex(crypto.secure_bytes(32)?)
     conn.run_async(`INSERT INTO sessions (token_hash, user_id, expires_at)
-        VALUES ($1, $2, now() + interval '90 days')`, [db.bind(crypto.sha256(token.bytes)?) db.bind(user)]).await?
+    VALUES ($1, $2, now() + interval '90 days')`, [db.bind(crypto.sha256(token.bytes)?) db.bind(user)]).await?
     Ok(token)
 }
 
@@ -52,7 +52,7 @@ async delete_account(conn: db.Database, token: Text) -> Result<Bool> {
         return Ok(false)
     }
     rows = conn.query_async(`DELETE FROM users u USING sessions s
-        WHERE u.id = s.user_id AND s.token_hash = $1 AND s.expires_at > now()
-        AND s.created_at > now() - interval '365 days' RETURNING u.id`, [db.bind(crypto.sha256(token.bytes)?)]).await?
+    WHERE u.id = s.user_id AND s.token_hash = $1 AND s.expires_at > now()
+    AND s.created_at > now() - interval '365 days' RETURNING u.id`, [db.bind(crypto.sha256(token.bytes)?)]).await?
     Ok(not rows.is_empty)
 }

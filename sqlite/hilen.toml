@@ -1,0 +1,8 @@
+[package]
+name = "auth_sqlite"
+
+[dependencies]
+auth_google = { path = "../google" }
+crypto = { path = "../../../hilen/libraries/crypto" }
+db = { path = "../../../hilen/libraries/db" }
+uuid = { path = "../../../hilen/libraries/uuid" }

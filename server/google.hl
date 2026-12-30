@@ -1,4 +1,4 @@
-import std.json
+import auth_google
 
 GoogleLogin {
     origin: Text
@@ -9,62 +9,26 @@ GoogleLogin {
 }
 
 google_login(origin: Text, client_id: Text, client_secret: Text) -> Result<GoogleLogin> {
-    host = origin.strip_prefix("https://").value_or("")
-    if host.is_empty or host.contains("/") or host.contains("?") or host.contains("#") or client_id.trim.is_empty or client_secret.trim.is_empty {
-        return Err("invalid Google login settings")
-    }
-    for byte in host.bytes {
-        if byte <= 32 or byte >= 127 {
-            return Err("invalid public origin")
-        }
-    }
-    Ok(GoogleLogin { origin: origin client_id: client_id client_secret: client_secret
-        tokens: web.https("oauth2.googleapis.com") profiles: web.https("openidconnect.googleapis.com") })
+    provider = google_provider(origin, client_id, client_secret)?
+    Ok(GoogleLogin { origin: provider.origin client_id: provider.client_id client_secret: provider.client_secret
+            tokens: provider.tokens profiles: provider.profiles })
 }
-
-GoogleProfile {
-    sub: Text
-    email: Text
-    email_verified: Bool
-    name: Text?
-    picture: Text?
-}
-
-GoogleAccess { access_token: Text }
 
 GoogleLogin {
-    callback_url = "{origin}/auth/google/callback"
+    provider = GoogleProvider { origin: origin.clone() client_id: client_id.clone() client_secret: client_secret.clone()
+        tokens: tokens.clone() profiles: profiles.clone() }
+
+    callback_url = provider.callback_url
 
     async begin(conn: db.Database, challenge: Text, port: I64) -> Result<Text> {
         state = auth_postgres.begin_google_login(conn, challenge, port).await?
-        Ok(web.query_path("https://accounts.google.com/o/oauth2/v2/auth", ["client_id": client_id.clone()
-            "redirect_uri": callback_url "response_type": "code" "scope": "openid email profile" "state": state "prompt": "select_account"]))
+        Ok(provider.authorization_url(state))
     }
 
     async exchange(code: Text) -> Result<auth_postgres.GoogleIdentity> {
-        form = web.query_path("", ["client_id": client_id.clone() "client_secret": client_secret.clone()
-            "redirect_uri": callback_url "grant_type": "authorization_code" "code": code])
-        client = tokens.clone()
-        client.headers["content-type"] = "application/x-www-form-urlencoded"
-        response = client.send(web.Method.Post, "/token", form.part(1, form.size - 1).clone()).await?
-        if response.status != 200 {
-            return Err("Google refused login")
-        }
-        access: GoogleAccess = from_json(response.body)?
-        if access.access_token.is_empty {
-            return Err("Google did not return an access token")
-        }
-        info = profiles.clone()
-        info.headers["authorization"] = "Bearer {access.access_token}"
-        answer = info.get("/v1/userinfo").await?
-        if answer.status != 200 {
-            return Err("Google refused profile")
-        }
-        profile: GoogleProfile = from_json(answer.body)?
-        if not profile.email_verified or profile.sub.trim.is_empty or profile.email.trim.is_empty or profile.email != profile.email.trim {
-            return Err("Google did not verify the identity")
-        }
-        Ok(auth_postgres.GoogleIdentity { subject: profile.sub email: profile.email name: profile.name picture: profile.picture })
+        current = provider
+        identity = current.exchange(code).await?
+        Ok(auth_postgres.GoogleIdentity { subject: identity.subject email: identity.email name: identity.name picture: identity.picture })
     }
 
     async complete(conn: db.Database, state: Text, code: Text) -> Result<Text?> {

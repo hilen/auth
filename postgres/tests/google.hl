@@ -1,6 +1,4 @@
-import std.net
-import std.thread
-import std.json
+import std { net thread json }
 
 PollBody { verifier: Text code: Text }
 PollAnswer { status: Text token: Text? user: auth_postgres.SessionUser? }
@@ -25,10 +23,10 @@ async google_fixture(listener: TcpListener) -> Result {
 async check_google_flow(conn: db.Database) -> Result {
     prepare_sessions(conn)?
     conn.run(`CREATE TEMP TABLE identities (provider TEXT NOT NULL, subject TEXT NOT NULL,
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (provider, subject))`, [])?
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (provider, subject))`, [])?
     conn.run(`CREATE TEMP TABLE pending_logins (challenge TEXT PRIMARY KEY, state TEXT NOT NULL UNIQUE,
-        user_id UUID REFERENCES users(id) ON DELETE CASCADE, link_user UUID REFERENCES users(id) ON DELETE CASCADE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(), hand_back TEXT, finish_hash BYTEA)`, [])?
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE, link_user UUID REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), hand_back TEXT, finish_hash BYTEA)`, [])?
     id = db.Uuid { text: "005255b9-7f6c-4c38-84d0-2956a751d7b4" }
     conn.run("INSERT INTO users (id,name,email) VALUES ($1,'A','a@example.org')", [db.bind(id.clone())])?
     conn.run("INSERT INTO identities VALUES ('google','subject',$1)", [db.bind(id.clone())])?
@@ -43,7 +41,7 @@ async check_google_flow(conn: db.Database) -> Result {
     request_listener = tcp_listen("127.0.0.1", 0)?
     socket = tcp_connect_async("127.0.0.1", request_listener.port?).await?
     start = google.route(conn, web.Request { method: web.Method.Get path: "/auth/google" query: ["port": "12345" "challenge": challenge]
-        socket: socket.clone() body: "" }).await?
+            socket: socket.clone() body: "" }).await?
     expect(start.status == 303 and start.headers["cache-control"] == "no-store")
     page = start.headers["location"].clone()
     state = page.split("state=")[1].split("&")[0].clone()
@@ -52,7 +50,7 @@ async check_google_flow(conn: db.Database) -> Result {
     expect(google.complete(conn, "wrong-state", "google-code").await?.is_none)
     effect = spawn google_fixture(listener)
     callback = google.route(conn, web.Request { method: web.Method.Get path: "/auth/google/callback"
-        query: ["state": state.clone() "code": "google-code"] socket: socket.clone() body: "" }).await?
+            query: ["state": state.clone() "code": "google-code"] socket: socket.clone() body: "" }).await?
     effect.await?
     expect(callback.status == 303)
     returned = callback.headers["location"].clone()
@@ -62,7 +60,7 @@ async check_google_flow(conn: db.Database) -> Result {
     expect(auth_postgres.redeem_google_login(conn, verifier.clone(), "wrong-code").await?.is_none)
     expect(auth_postgres.redeem_google_login(conn, "wrong-verifier", code.clone()).await?.is_none)
     signed_in = google.route(conn, web.Request { method: web.Method.Post path: "/auth/poll" query: [:]
-        socket: socket.clone() headers: ["content-type": "application/json"] body: json(PollBody { verifier: verifier.clone() code: code.clone() }) }).await?
+            socket: socket.clone() headers: ["content-type": "application/json"] body: json(PollBody { verifier: verifier.clone() code: code.clone() }) }).await?
     response: PollAnswer = from_json(signed_in.body)?
     expect(signed_in.status == 200 and response.status == "done")
     user = response.user!
@@ -71,10 +69,10 @@ async check_google_flow(conn: db.Database) -> Result {
     expect(auth_postgres.redeem_google_login(conn, verifier, code).await?.is_none)
     headers = ["authorization": "Bearer {token}"]
     profile = google.route(conn, web.Request { method: web.Method.Get path: "/auth/me" query: [:]
-        socket: socket.clone() headers: headers.clone() body: "" }).await?
+            socket: socket.clone() headers: headers.clone() body: "" }).await?
     expect(profile.status == 200 and profile.body.contains(id.text.clone()))
     deleted = google.route(conn, web.Request { method: web.Method.Post path: "/auth/delete" query: [:]
-        socket: socket headers: headers body: "" }).await?
+            socket: socket headers: headers body: "" }).await?
     expect(deleted.status == 204)
     expect(auth_postgres.session_user(conn, token).await?.is_none)
     Ok

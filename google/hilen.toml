@@ -1,0 +1,5 @@
+[package]
+name = "auth_google"
+
+[dependencies]
+web = { path = "../../../hilen/libraries/web" }

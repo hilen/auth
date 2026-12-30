@@ -1,0 +1,111 @@
+import std.text
+import auth_google
+import crypto
+import db
+import uuid
+
+GoogleReturn { port: I64 code: Text }
+GoogleSession { token: Text user: SessionUser }
+GoogleUserId { id: db.Uuid }
+GoogleHandBack { hand_back: Text }
+
+begin_google_login(connection: Database, challenge: Text, port: I64) -> Result<Text> {
+    if challenge.size != 64 or port < 1 or port > 65535 {
+        return Err("invalid Google login link")
+    }
+    crypto.unhex(challenge.clone())?
+    connection.run("DELETE FROM pending_logins WHERE created_at <= unixepoch() - 600", [])?
+    state = crypto.hex(crypto.secure_bytes(32)?)
+    rows = connection.query(`
+    INSERT INTO pending_logins (challenge, state, hand_back) VALUES ($1, $2, $3)
+    ON CONFLICT (challenge) DO UPDATE SET state = excluded.state, hand_back = excluded.hand_back, created_at = unixepoch()
+    WHERE pending_logins.user_id IS NULL AND pending_logins.link_user IS NULL
+    RETURNING challenge
+    `, [bind(challenge.lowercase) bind(state.clone()) bind("port:{port}")])?
+    if rows.is_empty {
+        return Err("Google login already finished")
+    }
+    Ok(state)
+}
+
+google_login_waiting(connection: Database, state: Text) -> Result<Bool> {
+    if state.size != 64 {
+        return Ok(false)
+    }
+    rows = connection.query(`
+    SELECT 1 FROM pending_logins
+    WHERE state = $1 AND user_id IS NULL AND link_user IS NULL
+      AND hand_back LIKE 'port:%' AND created_at > unixepoch() - 600
+    `, [bind(state)])?
+    Ok(not rows.is_empty)
+}
+
+complete_google_login(connection: Database, state: Text, identity: GoogleIdentity) -> Result<GoogleReturn?> {
+    transaction<GoogleReturn?>(connection) { tx in
+        code = crypto.hex(crypto.secure_bytes(32)?)
+        pending = tx.first<GoogleHandBack>(`
+        UPDATE pending_logins SET finish_hash = $2
+        WHERE state = $1 AND user_id IS NULL AND link_user IS NULL
+          AND hand_back LIKE 'port:%' AND created_at > unixepoch() - 600
+        RETURNING hand_back
+        `, [bind(state.clone()) bind(crypto.sha256(code.bytes)?)])? else { return Ok(None) }
+        returned = pending.hand_back.strip_prefix("port:").value_or("")
+        port = returned.number<I64>().value_or(0)
+        if port < 1 or port > 65535 {
+            return Err("invalid Google login callback port")
+        }
+        user = find_google_user(tx.clone(), identity.clone())?
+        tx.run("UPDATE pending_logins SET user_id = $2 WHERE state = $1", [bind(state.clone()) bind(user_key(user)?)])?
+        Ok(Some(GoogleReturn { port: port code: code }))
+    }
+}
+
+find_google_user(connection: Database, identity: GoogleIdentity) -> Result<db.Uuid> {
+    found = connection.first<GoogleUserId>(`
+    SELECT lower(hex(user_id)) AS id FROM identities WHERE provider = 'google' AND subject = $1
+    `, [bind(identity.subject.clone())])?
+    email = bind(identity.email)
+    name = bind(identity.name)
+    picture = bind(identity.picture)
+    if found is Some(known) {
+        connection.run(`
+        UPDATE users SET email = $2, name = COALESCE($3, name), picture = COALESCE($4, picture) WHERE id = $1
+        `, [bind(user_key(known.id.clone())?) email name picture])?
+        return Ok(known.id)
+    }
+    matching = connection.first<GoogleUserId>(`
+    SELECT lower(hex(id)) AS id FROM users WHERE lower(email) = lower($1)
+      AND NOT EXISTS (SELECT 1 FROM identities WHERE identities.user_id = users.id AND provider = 'dev')
+    ORDER BY created_at LIMIT 1
+    `, [email.clone()])?
+    user = if matching is Some(known) {
+        known.id
+    } else {
+        fresh = db.Uuid.parse(uuid.v4?)?
+        connection.run("INSERT INTO users (id, email, name, picture) VALUES ($1, $2, COALESCE($3, $2), $4)",
+            [bind(user_key(fresh.clone())?) email name picture])?
+        fresh
+    }
+    connection.run("INSERT INTO identities (provider, subject, user_id) VALUES ('google', $1, $2)",
+        [bind(identity.subject) bind(user_key(user.clone())?)])?
+    Ok(user)
+}
+
+redeem_google_login(connection: Database, verifier: Text, code: Text) -> Result<GoogleSession?> {
+    if verifier.is_empty or code.is_empty {
+        return Ok(None)
+    }
+    challenge = crypto.hex(crypto.sha256(verifier.bytes)?)
+    hash = crypto.sha256(code.bytes)?
+    transaction<GoogleSession?>(connection) { tx in
+        login = tx.first<GoogleUserId>(`
+        DELETE FROM pending_logins
+        WHERE challenge = $1 AND finish_hash = $2 AND user_id IS NOT NULL AND link_user IS NULL
+          AND hand_back LIKE 'port:%' AND created_at > unixepoch() - 600
+        RETURNING lower(hex(user_id)) AS id
+        `, [bind(challenge.clone()) bind(hash.clone())])? else { return Ok(None) }
+        token = create_session(tx.clone(), login.id)?
+        user = session_user(tx.clone(), token.clone())? else { return Err("Could not load the signed-in user.") }
+        Ok(Some(GoogleSession { token: token user: user }))
+    }
+}

@@ -1,0 +1,58 @@
+import std.text
+import crypto
+import db
+
+SessionUser {
+    id: db.Uuid
+    name: Text
+    email: Text
+    picture: Text?
+}
+
+SessionLookup {
+    user: SessionUser [flatten]
+    stale: Bool
+}
+
+session_days = 90
+
+session_max_days = 365
+
+day_seconds = 86400
+
+user_key(user: db.Uuid) = crypto.unhex(user.text.replace("-", ""))
+
+create_session(connection: Database, user: db.Uuid) -> Result<Text> {
+    token = crypto.hex(crypto.secure_bytes(32)?)
+    connection.run(`
+    INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, unixepoch() + $3)
+    `, [bind(crypto.sha256(token.bytes)?) bind(user_key(user)?) bind(session_days * day_seconds)])?
+    Ok(token)
+}
+
+session_user(connection: Database, token: Text) -> Result<SessionUser?> {
+    if token.is_empty {
+        return Ok(None)
+    }
+    hash = bind(crypto.sha256(token.bytes)?)
+    found = connection.first<SessionLookup>(`
+    SELECT lower(hex(u.id)) AS id, u.email, u.name, u.picture, s.last_used_at < unixepoch() - 86400 AS stale
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = $1 AND s.expires_at > unixepoch() AND s.created_at > unixepoch() - $2
+    `, [hash.clone() bind(session_max_days * day_seconds)])? else { return Ok(None) }
+    if found.stale {
+        connection.run(`
+        UPDATE sessions SET last_used_at = unixepoch(), expires_at = MIN(unixepoch() + $2, created_at + $3)
+        WHERE token_hash = $1 AND last_used_at < unixepoch() - 86400
+          AND expires_at > unixepoch() AND created_at > unixepoch() - $3
+        `, [hash bind(session_days * day_seconds) bind(session_max_days * day_seconds)])?
+    }
+    Ok(Some(found.user))
+}
+
+end_session(connection: Database, token: Text) -> Result {
+    if token.is_empty {
+        return Ok
+    }
+    connection.run("DELETE FROM sessions WHERE token_hash = $1", [bind(crypto.sha256(token.bytes)?)])
+}

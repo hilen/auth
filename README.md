@@ -11,7 +11,9 @@ server and saves the returned session in the store passed by the app.
 Use a fixture backend and a separate store for test accounts.
 
 Use `auth_server` from `server/` for the desktop Google sign-in routes.
-It exchanges codes and verifies Google profiles. Use `auth_postgres` from
+Use `auth_google` from `google/` to exchange codes and verify Google profiles
+in your own routes. Use `auth_sqlite` from `sqlite/` to store identities,
+pending sign-ins, and sessions in SQLite. Use `auth_postgres` from
 `postgres/` for identities, pending sign-ins and sessions in an existing
 `hilen-server` PostgreSQL database. The application owns the listener and
 decides which users may act on its data.

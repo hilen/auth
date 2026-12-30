@@ -1,0 +1,76 @@
+import std { json text }
+import web
+
+GoogleProvider {
+    origin: Text
+    client_id: Text
+    client_secret: Text
+    tokens: web.HttpsClient
+    profiles: web.HttpsClient
+}
+
+GoogleIdentity {
+    subject: Text
+    email: Text
+    name: Text?
+    picture: Text?
+}
+
+GoogleProfile {
+    sub: Text
+    email: Text
+    email_verified: Bool
+    name: Text?
+    picture: Text?
+}
+
+GoogleAccess { access_token: Text }
+
+google_provider(origin: Text, client_id: Text, client_secret: Text) -> Result<GoogleProvider> {
+    host = origin.strip_prefix("https://").value_or("")
+    if host.is_empty or host.contains("/") or host.contains("?") or host.contains("#") or client_id.trim.is_empty or client_secret.trim.is_empty {
+        return Err("invalid Google login settings")
+    }
+    for byte in host.bytes {
+        if byte <= 32 or byte >= 127 {
+            return Err("invalid public origin")
+        }
+    }
+    Ok(GoogleProvider { origin: origin client_id: client_id client_secret: client_secret
+            tokens: web.https("oauth2.googleapis.com") profiles: web.https("openidconnect.googleapis.com") })
+}
+
+GoogleProvider {
+    callback_url = "{origin}/auth/google/callback"
+
+    authorization_url(state: Text) = web.query_path("https://accounts.google.com/o/oauth2/v2/auth", [
+            "client_id": client_id.clone() "redirect_uri": callback_url "response_type": "code"
+            "scope": "openid email profile" "state": state "prompt": "select_account"
+    ])
+
+    async exchange(code: Text) -> Result<GoogleIdentity> {
+        form = web.query_path("", ["client_id": client_id.clone() "client_secret": client_secret.clone()
+                "redirect_uri": callback_url "grant_type": "authorization_code" "code": code])
+        client = tokens.clone()
+        client.headers["content-type"] = "application/x-www-form-urlencoded"
+        response = client.send(web.Method.Post, "/token", form.part(1, form.size - 1).clone()).await?
+        if response.status != 200 {
+            return Err("Google refused login")
+        }
+        access: GoogleAccess = from_json(response.body)?
+        if access.access_token.is_empty {
+            return Err("Google did not return an access token")
+        }
+        info = profiles.clone()
+        info.headers["authorization"] = "Bearer {access.access_token}"
+        answer = info.get("/v1/userinfo").await?
+        if answer.status != 200 {
+            return Err("Google refused profile")
+        }
+        profile: GoogleProfile = from_json(answer.body)?
+        if not profile.email_verified or profile.sub.trim.is_empty or profile.email.trim.is_empty or profile.email != profile.email.trim {
+            return Err("Google did not verify the identity")
+        }
+        Ok(GoogleIdentity { subject: profile.sub email: profile.email name: profile.name picture: profile.picture })
+    }
+}

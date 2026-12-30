@@ -1,12 +1,7 @@
 import std.json
+import auth
 
-bearer_token(headers: [Text: Text]) -> Text {
-    value = headers.get("authorization").value_or("")
-    if value.size <= 7 or value.part(0, 6).lowercase != "bearer " {
-        return ""
-    }
-    value.part(7, value.size - 1).trim.clone()
-}
+bearer_token(headers: [Text: Text]) -> Text = auth.bearer_token(headers)
 
 port_from_text(value: Text) -> I64 {
     if value.size > 5 {

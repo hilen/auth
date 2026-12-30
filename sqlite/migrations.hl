@@ -1,0 +1,6 @@
+import std.file
+import db
+
+migrate_auth(connection: Database) -> Result {
+    db.migrate_folder(connection, embed_folder("migrations"), "_hilen_auth_migrations")
+}

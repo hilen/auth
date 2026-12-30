@@ -2,6 +2,8 @@
 name = "auth_server"
 
 [dependencies]
+auth = { path = ".." }
+auth_google = { path = "../google" }
 auth_postgres = { path = "../postgres" }
 db = { path = "../../../hilen/libraries/db" }
 web = { path = "../../../hilen/libraries/web" }

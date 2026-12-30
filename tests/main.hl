@@ -1,8 +1,4 @@
-import std.thread
-import std.net
-import std.file
-import std.json
-import std.time
+import std { thread net file json time }
 
 test google_login {
     login = auth.begin(web.https("example.org"), auth.Provider.Google)?
@@ -306,6 +302,7 @@ test legacy_session_import {
 }
 
 [os: macos]
+
 test legacy_device_id_is_a_macos_uuid {
     id = auth.legacy_device_id?
     parts = id.split("-")

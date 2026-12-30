@@ -1,6 +1,12 @@
-import std.json
-import std.net
-import std.time
+import std { json net text time }
+
+bearer_token(headers: [Text: Text]) -> Text {
+    value = headers.get("authorization").value_or("")
+    if value.size <= 7 or value.part(0, 6).lowercase != "bearer " {
+        return ""
+    }
+    value.part(7, value.size - 1).trim.clone()
+}
 
 Provider {
     Google

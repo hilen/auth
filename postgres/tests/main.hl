@@ -2,16 +2,16 @@ import std.json
 
 prepare_sessions(conn: db.Database) -> Result {
     conn.run(`CREATE TEMP TABLE users (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`, [])?
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`, [])?
     conn.run(`CREATE TEMP TABLE sessions (
-        token_hash BYTEA PRIMARY KEY,
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        last_used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        expires_at TIMESTAMPTZ NOT NULL
-        )`, [])
+    token_hash BYTEA PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+    )`, [])
 }
 
 async check_sessions(conn: db.Database) -> Result {
@@ -20,7 +20,7 @@ async check_sessions(conn: db.Database) -> Result {
     conn.run("INSERT INTO users (id,name,email) VALUES ($1,'A','a@example.org')", [db.bind(id.clone())])?
     hash = db.bind(crypto.sha256("old token".bytes)?)
     conn.run(`INSERT INTO sessions (token_hash,user_id,created_at,last_used_at,expires_at)
-        VALUES ($1,$2,now()-interval '340 days',now()-interval '2 days',now()+interval '1 day')`, [hash.clone() db.bind(id.clone())])?
+    VALUES ($1,$2,now()-interval '340 days',now()-interval '2 days',now()+interval '1 day')`, [hash.clone() db.bind(id.clone())])?
     user = auth_postgres.session_user(conn, "old token").await?!
     expect(user.id.text == id.text and user.email == "a@example.org")
     expect(json(user).contains(`"picture":null`))
