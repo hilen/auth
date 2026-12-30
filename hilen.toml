@@ -3,6 +3,6 @@ name = "auth"
 version = "0.1.0"
 
 [dependencies]
-crypto = { path = "../../hilen/libraries/crypto" }
-web = { path = "../../hilen/libraries/web" }
+crypto = { path = "../crypto" }
+web = { path = "../web" }
 secrets = { path = "../secrets" }

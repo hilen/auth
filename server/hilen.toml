@@ -5,5 +5,5 @@ name = "auth_server"
 auth = { path = ".." }
 auth_google = { path = "../google" }
 auth_postgres = { path = "../postgres" }
-db = { path = "../../../hilen/libraries/db" }
-web = { path = "../../../hilen/libraries/web" }
+db = { path = "../../db" }
+web = { path = "../../web" }

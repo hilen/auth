@@ -2,5 +2,5 @@
 name = "auth_postgres"
 
 [dependencies]
-crypto = { path = "../../../hilen/libraries/crypto" }
-db = { path = "../../../hilen/libraries/db" }
+crypto = { path = "../../crypto" }
+db = { path = "../../db" }

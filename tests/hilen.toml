@@ -4,5 +4,5 @@ name = "auth_consumer"
 [dependencies]
 auth = { path = ".." }
 secrets = { path = "../../secrets" }
-web = { path = "../../../hilen/libraries/web" }
-crypto = { path = "../../../hilen/libraries/crypto" }
+web = { path = "../../web" }
+crypto = { path = "../../crypto" }

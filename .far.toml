@@ -1,1 +1,1 @@
-also = ["../secrets", "../../hilen/libraries"]
+also = ["../secrets", "../crypto", "../db", "../web", "../tls", "../postgres", "../uuid"]

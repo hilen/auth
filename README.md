@@ -21,3 +21,7 @@ Server routes use the HTTP methods in `web.Method`.
 
 Run the client tests in `tests/`. The integration tests in `postgres/tests/`
 use a disposable PostgreSQL database and a local stand-in for Google.
+
+## Source builds
+
+Keep the library checkouts listed in [.far.toml](.far.toml) beside this repo. The client imports [crypto](https://github.com/hilen/crypto), [web](https://github.com/hilen/web) and [secrets](https://github.com/hilen/secrets).
