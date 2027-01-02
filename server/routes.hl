@@ -1,7 +1,5 @@
 import std.json
-import auth
 
-bearer_token(headers: [Text: Text]) -> Text = auth.bearer_token(headers)
 
 port_from_text(value: Text) -> I64 {
     if value.size > 5 {
@@ -53,7 +51,7 @@ GoogleLogin {
                 return Ok(web.html(200, "<!doctype html><title>Signed in</title><p>You can close this tab and go back to the app.</p>"))
             }
             if request.path == "/auth/me" {
-                user = auth_postgres.session_user(conn, bearer_token(request.headers)).await? else {
+                user = auth_postgres.session_user(conn, auth.bearer_token(request.headers)).await? else {
                     return Ok(web.problem(401, "no session"))
                 }
                 return Ok(web.reply(200, user))
@@ -75,7 +73,7 @@ GoogleLogin {
                 return Ok(web.reply(200, PollDone { status: "done" token: session.token user: session.user }))
             }
             if request.path == "/auth/logout" or request.path == "/auth/delete" {
-                token = bearer_token(request.headers)
+                token = auth.bearer_token(request.headers)
                 if token.is_empty {
                     return Ok(web.problem(401, "no session"))
                 }

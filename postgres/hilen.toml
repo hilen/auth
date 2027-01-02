@@ -1,6 +1,7 @@
 [package]
+version = "0.1.0"
 name = "auth_postgres"
 
 [dependencies]
-crypto = { path = "../../crypto" }
-db = { path = "../../db" }
+crypto = "1.1.6"
+db = "1.2.2"

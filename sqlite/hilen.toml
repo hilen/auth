@@ -1,8 +1,9 @@
 [package]
+version = "0.1.0"
 name = "auth_sqlite"
 
 [dependencies]
-auth_google = { path = "../google" }
-crypto = { path = "../../crypto" }
-db = { path = "../../db" }
-uuid = { path = "../../uuid" }
+auth_google = "0.1.0"
+crypto = "1.1.6"
+db = "1.2.2"
+uuid = "0.1.0"

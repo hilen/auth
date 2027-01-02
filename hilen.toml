@@ -3,6 +3,7 @@ name = "auth"
 version = "0.1.0"
 
 [dependencies]
-crypto = { path = "../crypto" }
-web = { path = "../web" }
-secrets = { path = "../secrets" }
+crypto = "1.1.6"
+web = "1.4.8"
+secrets = "0.1.0"
+tls = "1.2.6"

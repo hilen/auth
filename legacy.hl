@@ -1,6 +1,6 @@
 import std { file json }
 
-import C <legacy_device.h> {
+import C <hilen_desktop.h> {
     hl_legacy_device_id -> CText?
 }
 

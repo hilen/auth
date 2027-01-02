@@ -24,4 +24,4 @@ use a disposable PostgreSQL database and a local stand-in for Google.
 
 ## Source builds
 
-Keep the library checkouts listed in [.far.toml](.far.toml) beside this repo. The client imports [crypto](https://github.com/hilen/crypto), [web](https://github.com/hilen/web) and [secrets](https://github.com/hilen/secrets).
+Use `auth.bearer_token` to read the token from the request headers. The client imports [crypto](https://github.com/hilen/crypto), [web](https://github.com/hilen/web) and [secrets](https://github.com/hilen/secrets).

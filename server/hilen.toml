@@ -1,9 +1,10 @@
 [package]
+version = "0.1.0"
 name = "auth_server"
 
 [dependencies]
-auth = { path = ".." }
-auth_google = { path = "../google" }
-auth_postgres = { path = "../postgres" }
-db = { path = "../../db" }
-web = { path = "../../web" }
+auth = "0.1.0"
+auth_google = "0.1.0"
+auth_postgres = "0.1.0"
+db = "1.2.2"
+web = "1.4.8"

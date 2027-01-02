@@ -2,7 +2,7 @@
 name = "auth_consumer"
 
 [dependencies]
-auth = { path = ".." }
-secrets = { path = "../../secrets" }
-web = { path = "../../web" }
-crypto = { path = "../../crypto" }
+auth = "0.1.0"
+secrets = "0.1.0"
+web = "1.4.8"
+crypto = "1.1.6"

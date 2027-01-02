@@ -1,5 +1,6 @@
 [package]
+version = "0.1.0"
 name = "auth_google"
 
 [dependencies]
-web = { path = "../../web" }
+web = "1.4.8"
